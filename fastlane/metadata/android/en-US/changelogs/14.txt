@@ -1,0 +1,4 @@
+2.1.2
+- Fixes "the countdown ends and nothing happens / it loops 3-2-1": automatic freezing now runs `pm disable-user` like the button does, because Android 14+ refuses the same change through the hidden API.
+- Unfreezing uses the same shell fallback, so switching work modes cannot leave an app disabled.
+- After a stop the daemon backs off (1s → 5s → 15s → 60s) instead of killing a self-restarting app every 1.5 seconds.

@@ -305,7 +305,7 @@
     <string name="paused_notification_text">Shizuku isn\'t running. Start it again so Stop can keep blocked apps from running in the background.</string>
     <!-- Work mode: how a blocked app gets frozen (Shizuku). -->
     <string name="work_mode_title">Work mode</string>
-    <string name="work_mode_body">How Stop handles a blocked app, all through Shizuku. Force stop only kills it, so it can start again. Force stop + suspend stops it and suspends it (pm suspend) so it cannot come back on its own. Freeze + disable turns the app off (pm disable-user) and kills it, so it cannot be opened or started until you restore it by hand.</string>
+    <string name="work_mode_body">Choose how Stop handles a limited app. Everything runs through Shizuku. Force stopping only kills the process, so the app can start again; stop + suspend suspends it (pm suspend) before killing it, so it cannot come back on its own and the system holds it when tapped; freeze + disable disables it (pm disable-user) and kills it, so it has to be restored here before it can run again — on ROMs that refuse to disable an app (common since Android 14) it is suspended instead, which looks the same.</string>
     <string name="mode_idle">Idle · restrictions only</string>
     <string name="mode_stop">Shizuku · stop in background</string>
     <string name="mode_suspend_stop">Shizuku · force stop + suspend</string>

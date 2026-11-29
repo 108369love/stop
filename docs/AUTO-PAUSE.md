@@ -1,4 +1,4 @@
-# 自动暂停（Auto Pause）2.1.0 — 分支说明
+# 自动暂停（Auto Pause）2.1.2 — 分支说明
 
 本分支基于上游 `v1.0.0` 之后，做了中文化并加了一组「让被限制的应用真的起不来」的能力。
 包名保持 `io.github.burakgon.stop` 不变，可与上游版本互相覆盖安装（但签名不同，正式替换前需卸载）。
@@ -16,7 +16,7 @@
 | `idle` 空闲 | 只做额外限制（电池/待机），不杀进程 |
 | `stop` 后台停止 | 离开宽限期后 `forceStop` |
 | `suspend_stop` 强停挂起 | 先 `pm suspend` 再 `forceStop`，应用无法自行在后台起来 |
-| `freeze` 冻结停用 | 直接 `pm disable-user`（必要时退到 hide），图标变灰/消失，记录实际生效方式 |
+| `freeze` 冻结停用 | `pm disable-user`（进程内 API→shell 命令→hide→挂起 依次尝试），图标变灰/消失，记录实际生效方式 |
 
 「冻结停用」与「强停挂起」的区别在于记录的集合：
 `restrictions.auto`（跟规则走，取消限制即释放）与 `restrictions.frozen` + `manual`（改配置不会偷偷解冻）。
@@ -36,8 +36,22 @@ setPackagesSuspendedAsUser(String[], boolean, PersistableBundle, PersistableBund
 界面于是弹「系统拒绝挂起这个包」。现在按名字匹配并逐位填充，`SuspendDialogInfo` 走反射构造，
 并带 `BUTTON_ACTION_UNSUSPEND` 中性按钮（系统自带的「解除挂起」）。
 
-挂起失败时回退 `pm suspend`（shell 身份，仅用于用户显式动作，后台拦截不 fork）。
-冻结停用不走挂起：`freeze()` 直接 `setEnabled(false)`，失败才退到 `pm disable-user` 与 `setHidden(true)`。
+挂起失败时回退 `pm suspend`（shell 身份）。
+冻结停用要**两条路都走**：Android 14+ 的 `PackageManagerService` 会拒绝 shell 身份直接调
+`setApplicationEnabledSetting`（`Shell cannot change component state for null to 2`），而同一变更通过
+`pm disable-user` 这条 shell 命令事务是被允许的。所以 `freeze()` 的顺序是：
+进程内 `setEnabled(false)` → `pm disable-user`（`shellFallback`）→ `setHidden(true)` → 最后退到 `pm suspend`。
+自动拦截路径同样启用 shell 兜底：否则会出现「手动按钮能冻结、倒计时到了却什么都不做」的不一致
+（按钮一直带 `shellFallback = true`，自动路径早期没有，2.1.2 修好）。解冻对称地也带 shell 兜底，
+免得 `pm enable` 缺失时应用被永久留在停用状态。
+
+## 停止循环与退避（2.1.1 起）
+
+- 停止成功后清 `aliveSinceLeft`：之后再被拉起，算「自行唤醒」，走 `wakeDelay` 退避（1s → 5s → 15s → 60s）。
+- 同一 10 分钟窗口内停过 3 次（`CHURN_STOPS`）即视为「反复复活」，即使宽限期还在也强制走退避，
+  不再出现每 1.5 秒 `stop … schedule stopIn=1500` 的死循环（这是 2.1.0 里「3、2、1 一直循环、
+  到点却没执行」的根因之一）。
+- 冻结失败时不再直接 `return false`：仍会 `forceStop` 并返回真实结果，避免倒计时反复重排。
 
 ## 点图标即打开
 

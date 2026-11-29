@@ -34,7 +34,11 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
         val inUse: Boolean,
         /** elapsedRealtime at which the daemon stops it, or null. */
         val stopsAt: Long?,
+        /** Recorded as frozen by the daemon, even when the ROM only let us suspend it. */
+        val frozen: Boolean = false,
     )
+
+    private data class Poll(val apps: List<RunningApp>, val at: Long, val frozen: Set<String>)
 
     data class Recent(val event: StopEvent, val label: String)
 
@@ -52,8 +56,12 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
     /** Polls the daemon while Home is on screen; stops when nobody collects. */
     private val running = flow {
         while (true) {
-            val json = graph.daemon.call { it.runningBlocked }
-            emit(json?.let(RunningApp::listFromJson).orEmpty() to SystemClock.elapsedRealtime())
+            val poll = Poll(
+                graph.daemon.call { it.runningBlocked }?.let(RunningApp::listFromJson).orEmpty(),
+                SystemClock.elapsedRealtime(),
+                graph.daemon.call { it.frozen }.orEmpty().split(',').filter { it.isNotEmpty() }.toSet(),
+            )
+            emit(poll)
             delay(POLL_MS)
         }
     }
@@ -78,7 +86,7 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
         today,
         combine(graph.events.recent(RECENT_COUNT), running) { recent, run -> recent to run },
     ) { apps, rules, settings, todayEvents, (recent, run) ->
-        val (runningApps, polledAt) = run
+        val (runningApps, polledAt) = run.apps to run.at
         State(
             loading = false,
             blockedCount = rules.values.count { it.blocked && it.packageName in apps },
@@ -92,6 +100,8 @@ class HomeViewModel(private val graph: AppGraph) : ViewModel() {
                     packageName = app.packageName,
                     inUse = app.inUse,
                     stopsAt = if (app.stopInMs >= 0) polledAt + app.stopInMs else null,
+                    frozen = app.packageName in run.frozen ||
+                        apps[app.packageName]?.let { !it.enabled && !it.suspended } == true,
                 )
             }.sortedWith(compareBy({ it.stopsAt == null }, { it.stopsAt })),
             recent = recent.map { Recent(it, apps[it.packageName]?.label ?: it.packageName) },

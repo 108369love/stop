@@ -14,7 +14,7 @@ val keystoreProperties = Properties().apply {
     if (file.exists()) file.inputStream().use(::load)
 }
 
-val appVersionName = "2.1.0"
+val appVersionName = "2.1.2"
 
 base {
     archivesName = "stop-$appVersionName"
@@ -30,7 +30,7 @@ android {
         // Developed and tested against Android 17 (API 37) devices; targeting 37 can follow once
         // its behavior changes have been checked.
         targetSdk = 36
-        versionCode = 12
+        versionCode = 14
         versionName = appVersionName
     }
 

@@ -171,7 +171,7 @@ fun HomeScreen(
                                 // Suspension keeps its own flag, so the two states must not be
                                 // collapsed: a suspended app is lifted with "解挂", a disabled one
                                 // with "恢复".
-                                frozen = running.app?.let { !it.enabled && !it.suspended } == true,
+                                frozen = running.frozen,
                                 suspended = running.app?.suspended == true,
                                 onForceStop = { viewModel.forceStop(running.packageName) },
                                 onSuspend = { viewModel.suspend(running.packageName) },

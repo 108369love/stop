@@ -295,7 +295,7 @@
     <string name="paused_notification_text">Shizuku 未运行。请重新启动它，以便 Stop 继续阻止已限制的应用在后台运行。</string>
     <!-- 工作模式：被限制的应用用哪种方式冻结（都走 Shizuku）。 -->
     <string name="work_mode_title">工作模式</string>
-    <string name="work_mode_body">Stop 用哪种方式处理被限制的应用，全部通过 Shizuku 执行。强行停止只是杀掉进程，应用随时能再打开；强停挂起在杀进程前先挂起（pm suspend），应用无法自行在后台起来，点开时由系统拦下；冻结停用会直接把应用停用（pm disable-user）并杀掉进程，图标变灰、点不开，要你手动恢复才能再用。</string>
+    <string name="work_mode_body">Stop 用哪种方式处理被限制的应用，全部通过 Shizuku 执行。强行停止只是杀掉进程，应用随时能再打开；强停挂起在杀进程前先挂起（pm suspend），应用无法自行在后台起来，点开时由系统拦下；冻结停用会直接把应用停用（pm disable-user）并杀掉进程，图标变灰、点不开，要你手动恢复才能再用；如果这台机器的系统拒绝停用（Android 14 以后常见），就自动改用挂起顶替，效果一样：应用打不开，要你手动恢复。</string>
     <string name="mode_idle">空闲 · 仅额外限制</string>
     <string name="mode_stop">Shizuku · 后台停止</string>
     <string name="mode_suspend_stop">Shizuku · 强停挂起</string>

@@ -194,11 +194,22 @@ internal class Enforcer(private val host: Host, private val states: ProcStateTab
                 continue
             }
             val sinceLeft = if (track.leftAt == NEVER) -1L else now - track.leftAt
-            trace?.invoke("tick stop uid=$uid state=$state reason=${track.reason} sinceLeft=$sinceLeft pkgs=${packages.joinToString(",")}")
+            var stopped = false
             for (pkg in packages) {
-                if (host.forceStop(pkg)) host.onStopped(pkg, track.reason, sinceLeft, state)
+                val ok = host.forceStop(pkg)
+                if (ok) {
+                    stopped = true
+                    host.onStopped(pkg, track.reason, sinceLeft, state)
+                }
             }
+            trace?.invoke(
+                "tick stop uid=$uid state=$state reason=${track.reason} sinceLeft=$sinceLeft " +
+                    "stopped=$stopped pkgs=${packages.joinToString(",")}",
+            )
             track.deadline = NONE
+            // The stop already happened; from here on a restart counts as waking up on its own,
+            // so [wakeDelay] backs off instead of re-arming a 1.5 second kill loop.
+            track.aliveSinceLeft = false
             track.recentStops.addLast(now)
         }
         if (next != NONE) host.scheduleTick(next - now)
@@ -295,12 +306,17 @@ internal class Enforcer(private val host: Host, private val states: ProcStateTab
                     track.leftAt = NEVER
                     withinGrace = false
                 }
-                if (withinGrace) {
+                // An app that keeps coming back after being stopped is treated like one waking up
+                // on its own, even when it was alive when the user left it: otherwise a process
+                // that restarts itself gets killed every MIN_DELAY_MS until the battery is gone.
+                val churn = track.recentStops.size >= CHURN_STOPS
+                if (withinGrace && !churn) {
                     track.reason = StopReasons.LEFT
                     track.deadline = maxOf(track.leftAt + grace, now + MIN_DELAY_MS)
                 } else {
-                    track.reason = if (track.aliveSinceLeft) StopReasons.LEFT else backgroundReason
-                    track.deadline = now + if (track.aliveSinceLeft) MIN_DELAY_MS else wakeDelay(track, now)
+                    track.reason = if (track.aliveSinceLeft && !churn) StopReasons.LEFT else backgroundReason
+                    val delay = if (track.aliveSinceLeft && !churn) MIN_DELAY_MS else wakeDelay(track, now)
+                    track.deadline = now + maxOf(delay, MIN_DELAY_MS)
                 }
                 host.scheduleTick(track.deadline - now)
                 // One line per scheduled stop: the previous per-state dump filled the diagnostic
@@ -353,6 +369,8 @@ internal class Enforcer(private val host: Host, private val states: ProcStateTab
         const val MIN_DELAY_MS = 1_500L
 
         const val TOP_TASK_RECHECK_MS = 10_000L
+        /** Stops in one window after which a restart is always treated as a wake-up, with backoff. */
+        const val CHURN_STOPS = 3
         const val LOOP_WINDOW_MS = 10 * 60_000L
     }
 }

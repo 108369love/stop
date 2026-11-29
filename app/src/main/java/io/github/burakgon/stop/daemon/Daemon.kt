@@ -195,7 +195,16 @@ internal class Daemon(private val selfPackage: String) {
             // again, and by then the app has usually been re-frozen by the background rules.
             if (now - (tappedAt[packageName] ?: 0L) <= ACTION_DEDUPE_MS) return@post
             tappedAt[packageName] = now
-            Log.i(TAG, "frozen app $packageName was opened; restoring and launching it")
+            // A frozen app stays frozen: the mode is called "freeze + disable" and the user is told
+            // it has to be restored in the app, so a tap is logged for the activity list and
+            // nothing else happens (on ROMs that refuse disable it is suspended instead, which
+            // still shows our system dialog).
+            if (frozen) {
+                recordEvent(packageName, StopReasons.TAPPED)
+                debug.write("tap frozen pkg=$packageName activity=$activity (kept frozen)")
+                return@post
+            }
+            Log.i(TAG, "suspended app $packageName was opened; lifting the suspension and launching it")
             recordEvent(packageName, StopReasons.TAPPED)
             val released = restore(packageName, shellFallback = true)
             val launched = launch(packageName, activity)
@@ -607,10 +616,20 @@ internal class Daemon(private val selfPackage: String) {
         val mode = config?.rules?.get(packageName)?.action?.let { WorkMode.fromCode(it) }
             ?: WorkMode.fromCode(config?.mode)
         if (mode == WorkMode.SUSPEND_STOP) return blockAndSuspend(packageName)
-        val mechanism = if (mode == WorkMode.FREEZE) freeze(packageName) else null
+        // The shell fallback is on: `pm disable-user` runs inside a shell-command transaction that
+        // the framework accepts, while the very same change through IPackageManager is rejected on
+        // Android 14+ ("Shell cannot change component state for null to 2"). Without it the button
+        // in the UI could freeze an app but the automatic stop could not, which is how a countdown
+        // that never acted was reported. Freezing happens once per app, so the fork costs nothing.
+        val mechanism = if (mode == WorkMode.FREEZE) freeze(packageName, shellFallback = true) else null
         if (mode == WorkMode.FREEZE && mechanism == null) {
-            Log.w(TAG, "could not freeze $packageName: no tool worked")
-            return false
+            // Nothing could be frozen (old ROMs refuse every hidden API). Taking the process down
+            // at least keeps the app from running in the background, and returning the real result
+            // stops the countdown from re-arming every second as if nothing had happened.
+            val killed = system.forceStop(packageName, userId)
+            Log.w(TAG, "could not freeze $packageName: no tool worked (stopped=$killed)")
+            debug.write("block pkg=$packageName mode=${mode.code} killed=$killed no-mechanism")
+            return killed
         }
         val stopped = system.forceStop(packageName, userId)
         if (mechanism != null) {
@@ -647,9 +666,22 @@ internal class Daemon(private val selfPackage: String) {
         // Freezing means "turned off", so disabling is the primary mechanism: unlike a suspension
         // it cannot be lifted from the launch dialog (whose unsuspend button exists for suspendNow)
         // and it keeps the app out of the launcher until the user restores it.
-        if (system.setEnabled(packageName, false, userId)) return FROZEN_DISABLE
-        if (shellFallback && disableViaShell(packageName, true)) return FROZEN_DISABLE
-        if (system.setHidden(packageName, true, userId)) return FROZEN_HIDE
+        val disabled = system.setEnabled(packageName, false, userId)
+        if (disabled) return FROZEN_DISABLE
+        val disabledByShell = shellFallback && disableViaShell(packageName, true)
+        if (disabledByShell) return FROZEN_DISABLE
+        val hidden = system.setHidden(packageName, true, userId)
+        if (hidden) return FROZEN_HIDE
+        // Android 15 rejects disable ("Shell cannot change component state …") and hide
+        // ("requires: android.permission.MANAGE_USERS") from the shell identity, but suspending
+        // still works and looks the same to the user: the icon stays, the app cannot start, and
+        // tapping it shows our explanation. No unsuspend button here — this mode is manual.
+        val suspended = system.setSuspended(packageName, true, userId, config?.suspendDialog?.ifBlank { null })
+        debug.write(
+            "freeze pkg=$packageName disable=$disabled disableShell=$disabledByShell " +
+                "hide=$hidden suspend=$suspended",
+        )
+        if (suspended) return FROZEN_SUSPEND
         return null
     }
 
@@ -707,13 +739,15 @@ internal class Daemon(private val selfPackage: String) {
         // longer apply, so switching modes must not leave apps stuck in the suspended state.
         for (pkg in restrictions.auto.toList()) {
             if (pkg in wanted && mode == WorkMode.SUSPEND_STOP) continue
-            restore(pkg)
+            restore(pkg, shellFallback = true)
         }
         for ((pkg, frozenMode) in restrictions.frozen.toMap()) {
             // Hand-frozen apps stay frozen while they are still limited, whatever the work mode.
             if (pkg in wanted && pkg in restrictions.manual) continue
             if (pkg in wanted && WorkMode.fromCode(frozenMode) == mode) continue
-            restore(pkg)
+            // A disable done with `pm` can only be undone with `pm` on this ROM, so the shell
+            // fallback has to stay on here too: without it a mode switch leaves the app disabled.
+            restore(pkg, shellFallback = true)
         }
     }
 
